@@ -19,15 +19,21 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
-from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
-                           InlineKeyboardMarkup, LinkPreviewOptions, Message)
+from aiogram.types import (
+    CallbackQuery,
+    ChatJoinRequest,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    Message,
+)
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.tl.types import Channel, Chat
 
 BASE = Path(__file__).resolve().parent
-load_dotenv(BASE / ".env", override=False)  # serverdagi sozlamalar ustun turadi
+load_dotenv(BASE / ".env", override=False)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("telethon").setLevel(logging.WARNING)
@@ -65,11 +71,15 @@ JOIN_FALLBACK_URL = (os.getenv("JOIN_FALLBACK_URL") or "").strip()
 FREE_HOURS = 48
 DEBUG_DROPS = (os.getenv("DEBUG_LOG_DROPPED") or "1").strip() == "1"
 
-MAX_LEN = env_int("MAX_LEN", 1200)
+MAX_LEN = env_int("MAX_LEN", 420)
 BLOCK_SOURCES = env_list("BLOCK_SOURCES", "targo")
 BLOCK_TEXT = env_list("BLOCK_TEXT", "targo,#free")
 GREETING = re.compile(
     r"^\s*(assalomu\s+alaykum|assalomu\s+aleykum|assalom\s+alaykum|assalomualaykum|salom)\b[\s,.!:\-]*",
+    re.I,
+)
+FORWARD_PREFIX = re.compile(
+    r"^\s*(?:quyidagidan\s+uzatilgan|uzatilgan\s+xabar|forwarded\s+from)[^\n:]*[:\-]?\s*",
     re.I,
 )
 
@@ -151,6 +161,7 @@ def normalize_text(raw: str) -> str:
     t = unicodedata.normalize("NFKC", no_tags)
     for ch in ("‘", "’", "ʻ", "ʼ", "`"):
         t = t.replace(ch, "'")
+    t = FORWARD_PREFIX.sub("", t).strip()
     return " ".join(t.split()).strip()
 
 
@@ -222,19 +233,21 @@ def db():
 
 def init_db():
     with db() as c:
-        c.executescript("""
-        CREATE TABLE IF NOT EXISTS users(
-            user_id INTEGER PRIMARY KEY, username TEXT, name TEXT,
-            expires_at INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
-            in_channel INTEGER DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS payments(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-            plan TEXT, status TEXT DEFAULT 'new');
-        CREATE TABLE IF NOT EXISTS posts(
-            chat_id INTEGER, msg_id INTEGER, source_url TEXT, phone TEXT,
-            status TEXT DEFAULT 'new', PRIMARY KEY(chat_id, msg_id));
-        CREATE TABLE IF NOT EXISTS dispatchers(phone TEXT PRIMARY KEY);
-        """)
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users(
+                user_id INTEGER PRIMARY KEY, username TEXT, name TEXT,
+                expires_at INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
+                in_channel INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS payments(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
+                plan TEXT, status TEXT DEFAULT 'new');
+            CREATE TABLE IF NOT EXISTS posts(
+                chat_id INTEGER, msg_id INTEGER, source_url TEXT, phone TEXT,
+                status TEXT DEFAULT 'new', PRIMARY KEY(chat_id, msg_id));
+            CREATE TABLE IF NOT EXISTS dispatchers(phone TEXT PRIMARY KEY);
+            """
+        )
 
 
 def upsert_user(uid, username, name):
@@ -290,32 +303,50 @@ def is_dispatcher(phone: str) -> bool:
 def kb_main() -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="📺 Kanalga kirish", callback_data="join")]]
     for key, (name, _d, price) in PLANS.items():
-        rows.append([InlineKeyboardButton(text=f"💳 {name} — {money(price)} so'm",
-                                          callback_data=f"buy:{key}")])
-    rows.append([InlineKeyboardButton(text="📩 SMS xabar", callback_data="sms"),
-                 InlineKeyboardButton(text="⏳ Limitim", callback_data="me")])
+        rows.append(
+            [InlineKeyboardButton(text=f"💳 {name} — {money(price)} so'm", callback_data=f"buy:{key}")]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(text="📩 SMS xabar", callback_data="sms"),
+            InlineKeyboardButton(text="⏳ Limitim", callback_data="me"),
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def kb_post() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Qabul qilish", callback_data="accept"),
-        InlineKeyboardButton(text="🚫 Bu dispech", callback_data="dispatcher"),
-    ]])
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Qabul qilish", callback_data="accept"),
+                InlineKeyboardButton(text="🚫 Bu dispech", callback_data="dispatcher"),
+            ]
+        ]
+    )
 
 
 def sms_text() -> str:
     link = f"https://t.me/{BOT_USERNAME}"
-    return (f"{link} dispecherlarning asl yordamchisi!\n"
-            "Biz sizga birinchi qo'l yuklarni topib beramiz.\n\n"
-            f"Premium guruhdan {FREE_HOURS} soat bepul foydalaning!")
+    return (
+        f"{link} dispecherlarning asl yordamchisi!\n"
+        "Biz sizga birinchi qo'l yuklarni topib beramiz.\n\n"
+        f"Premium guruhdan {FREE_HOURS} soat bepul foydalaning!"
+    )
 
 
 def kb_sms_share() -> InlineKeyboardMarkup:
     link = f"https://t.me/{BOT_USERNAME}"
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📤 Telegramda ulashish",
-                             url=f"https://t.me/share/url?url={quote(link)}&text={quote(sms_text())}")]])
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📤 Telegramda ulashish",
+                    url=f"https://t.me/share/url?url={quote(link)}&text={quote(sms_text())}",
+                )
+            ]
+        ]
+    )
 
 
 # ================================================================ BOT: OBUNA
@@ -324,8 +355,11 @@ async def cmd_start(m: Message):
     uid = m.from_user.id
     upsert_user(uid, m.from_user.username, m.from_user.full_name)
     if grant_trial(uid):
-        await m.answer(f"🎁 <b>Sizga {FREE_HOURS} soatlik bepul limit berildi!</b>\n\n"
-                       "Kanalga kirish uchun pastdagi tugmani bosing.", reply_markup=kb_main())
+        await m.answer(
+            f"🎁 <b>Sizga {FREE_HOURS} soatlik bepul limit berildi!</b>\n\n"
+            "Kanalga kirish uchun pastdagi tugmani bosing.",
+            reply_markup=kb_main(),
+        )
     else:
         await m.answer(f"👋 Xush kelibsiz!\n{left_text(uid)}", reply_markup=kb_main())
 
@@ -335,24 +369,31 @@ async def cmd_status(m: Message):
     uid = m.from_user.id
     upsert_user(uid, m.from_user.username, m.from_user.full_name)
     u = get_user(uid)
-    exp = (datetime.fromtimestamp(u["expires_at"]).strftime("%Y-%m-%d %H:%M")
-           if u and u["expires_at"] else "-")
+    exp = (
+        datetime.fromtimestamp(u["expires_at"]).strftime("%Y-%m-%d %H:%M")
+        if u and u["expires_at"]
+        else "-"
+    )
     state = "✅ Faol" if is_active(uid) else "⛔ Limit tugagan"
     await m.answer(f"{state}\nFaol muddat: <b>{exp}</b> gacha\n{left_text(uid)}", reply_markup=kb_main())
 
 
 @dp.message(Command("sms"), F.chat.type == "private")
 async def cmd_sms(m: Message):
-    await m.answer(f"📩 <b>SMS / xabar matni</b> (nusxa olib yuboring):\n\n"
-                   f"<code>{html.escape(sms_text())}</code>", reply_markup=kb_sms_share())
+    await m.answer(
+        f"📩 <b>SMS / xabar matni</b> (nusxa olib yuboring):\n\n<code>{html.escape(sms_text())}</code>",
+        reply_markup=kb_sms_share(),
+    )
 
 
 @dp.callback_query(F.data == "sms")
 async def cb_sms(cb: CallbackQuery):
     await cb.answer()
     if cb.message:
-        await cb.message.answer(f"📩 <b>SMS / xabar matni</b> (nusxa olib yuboring):\n\n"
-                                f"<code>{html.escape(sms_text())}</code>", reply_markup=kb_sms_share())
+        await cb.message.answer(
+            f"📩 <b>SMS / xabar matni</b> (nusxa olib yuboring):\n\n<code>{html.escape(sms_text())}</code>",
+            reply_markup=kb_sms_share(),
+        )
 
 
 @dp.callback_query(F.data == "me")
@@ -379,7 +420,8 @@ async def cb_join(cb: CallbackQuery):
             if ADMIN_ID:
                 try:
                     await bot.send_message(
-                        ADMIN_ID, f"⚠️ Kirish havolasi xatosi:\n<code>{html.escape(str(exc))}</code>")
+                        ADMIN_ID, f"⚠️ Kirish havolasi xatosi:\n<code>{html.escape(str(exc))}</code>"
+                    )
                 except Exception:
                     pass
     join_url = join_url or JOIN_FALLBACK_URL
@@ -388,8 +430,10 @@ async def cb_join(cb: CallbackQuery):
         return
     await cb.message.answer(
         f"✅ {left_text(uid)}\nQuyidagi tugmani bosib so'rov yuboring — avtomatik qabul qilinasiz.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📺 Kanalga kirish", url=join_url)]]))
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="📺 Kanalga kirish", url=join_url)]]
+        ),
+    )
 
 
 @dp.chat_join_request()
@@ -405,9 +449,12 @@ async def on_join_request(req: ChatJoinRequest):
                 c.execute("UPDATE users SET in_channel=1 WHERE user_id=?", (uid,))
         else:
             await req.decline()
-            await bot.send_message(req.user_chat_id,
-                                   "⛔ Kanalga kirish uchun avval botdan obuna bo'ling.\n"
-                                   f"👉 @{BOT_USERNAME}", reply_markup=kb_main())
+            await bot.send_message(
+                req.user_chat_id,
+                "⛔ Kanalga kirish uchun avval botdan obuna bo'ling.\n"
+                f"👉 @{BOT_USERNAME}",
+                reply_markup=kb_main(),
+            )
     except Exception as exc:
         log.warning("join_request xatosi: %s", exc)
 
@@ -424,7 +471,8 @@ async def cb_buy(cb: CallbackQuery):
     await cb.message.answer(
         f"💳 <b>{name}</b> — {money(price)} so'm\n\n"
         f"Karta: <code>{PAY_CARD}</code>\n{html.escape(PAY_OWNER)}\n\n"
-        "To'lovni qilib, <b>chek rasmini shu yerga yuboring</b>. Admin tasdiqlagach kanalga kirasiz.")
+        "To'lovni qilib, <b>chek rasmini shu yerga yuboring</b>. Admin tasdiqlagach kanalga kirasiz."
+    )
 
 
 @dp.message(F.photo, F.chat.type == "private")
@@ -434,18 +482,27 @@ async def on_check(m: Message):
         await m.answer("Avval tarifni tanlang:", reply_markup=kb_main())
         return
     with db() as c:
-        pid = c.execute("INSERT INTO payments(user_id, plan) VALUES(?,?)",
-                        (m.from_user.id, key)).lastrowid
+        pid = c.execute(
+            "INSERT INTO payments(user_id, plan) VALUES(?,?)",
+            (m.from_user.id, key),
+        ).lastrowid
     name, _d, price = PLANS[key]
     if ADMIN_ID:
         await bot.send_photo(
-            ADMIN_ID, m.photo[-1].file_id,
+            ADMIN_ID,
+            m.photo[-1].file_id,
             caption=f"💰 To'lov #{pid}\n👤 {html.escape(m.from_user.full_name)} "
-                    f"(@{m.from_user.username or '-'}) id={m.from_user.id}\n"
-                    f"📦 {name} — {money(price)} so'm",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"ok:{pid}"),
-                InlineKeyboardButton(text="❌ Rad etish", callback_data=f"no:{pid}")]]))
+            f"(@{m.from_user.username or '-'}) id={m.from_user.id}\n"
+            f"📦 {name} — {money(price)} so'm",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"ok:{pid}"),
+                        InlineKeyboardButton(text="❌ Rad etish", callback_data=f"no:{pid}"),
+                    ]
+                ]
+            ),
+        )
     await m.answer("✅ Chek adminga yuborildi. Tasdiqlanishini kuting.")
 
 
@@ -460,15 +517,18 @@ async def cb_admin(cb: CallbackQuery):
         if not p or p["status"] != "new":
             await cb.answer("Allaqachon ko'rib chiqilgan", show_alert=True)
             return
-        c.execute("UPDATE payments SET status=? WHERE id=?",
-                  ("paid" if act == "ok" else "rejected", int(pid)))
+        c.execute(
+            "UPDATE payments SET status=? WHERE id=?",
+            ("paid" if act == "ok" else "rejected", int(pid)),
+        )
     uid = p["user_id"]
     try:
         if act == "ok":
             name, days, _ = PLANS[p["plan"]]
             add_seconds(uid, days * 86400)
-            await bot.send_message(uid, f"✅ To'lov tasdiqlandi: <b>{name}</b>\n{left_text(uid)}",
-                                   reply_markup=kb_main())
+            await bot.send_message(
+                uid, f"✅ To'lov tasdiqlandi: <b>{name}</b>\n{left_text(uid)}", reply_markup=kb_main()
+            )
             tag = "\n\n✅ TASDIQLANDI"
         else:
             await bot.send_message(uid, "❌ To'lov tasdiqlanmadi. Admin bilan bog'laning.")
@@ -506,7 +566,8 @@ async def cmd_setup(m: Message):
             CHANNEL_ID,
             "Assalomu alaykum! Bu premium guruh — <b>birinchi qo'l yuklar</b> markazi.\n"
             "🚚 Faqat O'zbekiston bo'ylab yuklar.\n"
-            "✅ Yukni olish uchun «Qabul qilish», dispecher bo'lsa «Bu dispech» tugmasini bosing.")
+            "✅ Yukni olish uchun «Qabul qilish», dispecher bo'lsa «Bu dispech» tugmasini bosing.",
+        )
         await bot.pin_chat_message(CHANNEL_ID, msg.message_id)
     except Exception as exc:
         await m.answer(f"Xato: <code>{html.escape(str(exc))}</code>")
@@ -520,8 +581,9 @@ async def cb_post(cb: CallbackQuery):
         return
     chat_id, msg_id = cb.message.chat.id, cb.message.message_id
     with db() as c:
-        row = c.execute("SELECT phone FROM posts WHERE chat_id=? AND msg_id=?",
-                        (chat_id, msg_id)).fetchone()
+        row = c.execute(
+            "SELECT phone FROM posts WHERE chat_id=? AND msg_id=?", (chat_id, msg_id)
+        ).fetchone()
         phone = row["phone"] if row else ""
         if cb.data == "accept":
             c.execute("UPDATE posts SET status='accepted' WHERE chat_id=? AND msg_id=?", (chat_id, msg_id))
@@ -532,8 +594,11 @@ async def cb_post(cb: CallbackQuery):
                 c.execute("INSERT OR IGNORE INTO dispatchers(phone) VALUES(?)", (phone,))
             label, alert = "🚫 Dispech deb belgilandi", "Dispecher bazasiga qo'shildi!"
     try:
-        await cb.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=label, callback_data="done")]]))
+        await cb.message.edit_reply_markup(
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text=label, callback_data="done")]]
+            )
+        )
     except Exception:
         pass
     await cb.answer(alert, show_alert=(cb.data == "dispatcher"))
@@ -550,8 +615,10 @@ async def expiry_loop():
         try:
             if CHANNEL_ID:
                 with db() as c:
-                    rows = c.execute("SELECT user_id FROM users WHERE in_channel=1 AND expires_at<?",
-                                     (int(time.time()),)).fetchall()
+                    rows = c.execute(
+                        "SELECT user_id FROM users WHERE in_channel=1 AND expires_at<?",
+                        (int(time.time()),),
+                    ).fetchall()
                 for r in rows:
                     uid = r["user_id"]
                     if ADMIN_ID and uid == ADMIN_ID:
@@ -564,8 +631,12 @@ async def expiry_loop():
                     with db() as c:
                         c.execute("UPDATE users SET in_channel=0 WHERE user_id=?", (uid,))
                     try:
-                        await bot.send_message(uid, "⛔ Limitingiz tugadi, guruhdan chiqarildingiz.\n"
-                                                    "Davom etish uchun tarif tanlang:", reply_markup=kb_main())
+                        await bot.send_message(
+                            uid,
+                            "⛔ Limitingiz tugadi, guruhdan chiqarildingiz.\n"
+                            "Davom etish uchun tarif tanlang:",
+                            reply_markup=kb_main(),
+                        )
                     except Exception:
                         pass
         except Exception as exc:
@@ -589,10 +660,12 @@ REGIONS = [
     ("Namangan", ("namangan",)),
     ("Qoraqalpog'iston", ("nukus", "qoraqalpo")),
 ]
-TRANSPORTS = [("Fura", "fura"), ("Tent", "tent"), ("Ref", "ref"), ("Gazel", "gazel"),
-              ("Labo", "labo"), ("Isuzu", "isuzu"), ("Kamaz", "kamaz"), ("Damas", "damas"),
-              ("Sprinter", "sprinter"), ("Tral", "tral"), ("MAN", "man"), ("DAF", "daf"),
-              ("Volvo", "volvo")]
+TRANSPORTS = [
+    ("Fura", "fura"), ("Tent", "tent"), ("Ref", "ref"), ("Gazel", "gazel"),
+    ("Labo", "labo"), ("Isuzu", "isuzu"), ("Kamaz", "kamaz"), ("Damas", "damas"),
+    ("Sprinter", "sprinter"), ("Tral", "tral"), ("MAN", "man"), ("DAF", "daf"),
+    ("Volvo", "volvo"),
+]
 PHONE_RE = r"(?:\+?998[\s\-]?)?(\d{2})[\s\-]?(\d{3})[\s\-]?(\d{2})[\s\-]?(\d{2})\b"
 
 
@@ -641,8 +714,12 @@ def is_multi_cargo(text: str) -> bool:
 def build_card(clean: str, phone: str, url: str) -> str:
     low = clean.lower()
     lines = ["🚚 <b>YUK BOR</b>"]
-    for icon, val in (("📍", extract_route(low)), ("🚛", extract_transport(low)),
-                      ("⚖️", extract_weight(low)), ("📞", phone)):
+    for icon, val in (
+        ("📍", extract_route(low)),
+        ("🚛", extract_transport(low)),
+        ("⚖️", extract_weight(low)),
+        ("📞", phone),
+    ):
         if val:
             lines.append(f"{icon} {html.escape(val)}")
     short = clean if len(clean) <= 350 else clean[:350] + "…"
@@ -666,10 +743,11 @@ def drop(reason: str, chat_id, title: str):
 
 
 async def send_to_group(card: str):
-    for attempt in range(3):
+    for _attempt in range(3):
         try:
-            return await bot.send_message(CHANNEL_ID, card, reply_markup=kb_post(),
-                                          link_preview_options=NO_PREVIEW)
+            return await bot.send_message(
+                CHANNEL_ID, card, reply_markup=kb_post(), link_preview_options=NO_PREVIEW
+            )
         except TelegramRetryAfter as exc:
             log.warning("Telegram limiti: %s soniya kutiladi", exc.retry_after)
             await asyncio.sleep(exc.retry_after + 1)
@@ -691,7 +769,9 @@ async def on_new(event):
         if chat is None:
             return
         is_ch = isinstance(chat, Channel) and not getattr(chat, "megagroup", False)
-        is_grp = isinstance(chat, Chat) or (isinstance(chat, Channel) and getattr(chat, "megagroup", False))
+        is_grp = isinstance(chat, Chat) or (
+            isinstance(chat, Channel) and getattr(chat, "megagroup", False)
+        )
         if not (is_ch or is_grp):
             return
         cid = event.chat_id
@@ -740,8 +820,10 @@ async def on_new(event):
                 sent = await send_to_group(card)
                 if sent:
                     with db() as c:
-                        c.execute("INSERT OR REPLACE INTO posts(chat_id,msg_id,source_url,phone) "
-                                  "VALUES(?,?,?,?)", (CHANNEL_ID, sent.message_id, url, phone))
+                        c.execute(
+                            "INSERT OR REPLACE INTO posts(chat_id,msg_id,source_url,phone) VALUES(?,?,?,?)",
+                            (CHANNEL_ID, sent.message_id, url, phone),
+                        )
                     log.info("Yuk yuborildi (manba=%s)", title)
             except Exception as exc:
                 log.error("Guruhga yuborib bo'lmadi (%s): %s", CHANNEL_ID, exc)
@@ -758,16 +840,20 @@ async def run_userbot():
         await asyncio.sleep(3600)
         return
     session_str = (os.getenv("SESSION_STRING") or "").strip()
-    session = StringSession(session_str) if session_str else str(
-        BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
+    session = (
+        StringSession(session_str)
+        if session_str
+        else str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
+    )
 
     client = TelegramClient(session, int(api_id), api_hash, connection_retries=-1)
     client.add_event_handler(on_new, events.NewMessage(incoming=True))
     try:
         await client.connect()
         if not await client.is_user_authorized():
-            log.error("Userbot sessiyasi yo'q. Render → Environment'ga SESSION_STRING qo'shing "
-                      "(gen_session.py bilan oling). Bot esa ishlayveradi.")
+            log.error(
+                "Userbot sessiyasi yo'q. Render → Environment'ga SESSION_STRING qo'shing. Bot esa ishlayveradi."
+            )
             await asyncio.sleep(600)
             return
         await client.get_dialogs()
@@ -825,11 +911,14 @@ async def supervise(name: str, factory, delay: int = 10):
 
 async def main():
     init_db()
-    await asyncio.gather(
-        supervise("bot", run_bot),
-        supervise("userbot", run_userbot),
-        supervise("expiry", expiry_loop),
-    )
+    try:
+        await asyncio.gather(
+            supervise("bot", run_bot),
+            supervise("userbot", run_userbot),
+            supervise("expiry", expiry_loop, delay=60),
+        )
+    finally:
+        await bot.session.close()
 
 
 if __name__ == "__main__":
